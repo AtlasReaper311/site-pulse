@@ -27,6 +27,9 @@ jobs:
           node-version: "22"
           cache: npm
 
+      - name: Check the production publish gate
+        run: node --test test/publish-gate.test.js
+
       - name: Install declared dependencies
         run: npm ci
 
