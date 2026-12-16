@@ -13,9 +13,13 @@ const source = readFileSync(
   "utf8",
 );
 
+const PUBLISH_GATE_SHA = "d1b1b308301c1413788a201bbcc128e117495f8d";
+
 const CONDITIONS = {
   "github.event_name == 'workflow_dispatch' || github.ref_name != 'main'": (event, ref) =>
     event === "workflow_dispatch" || ref !== "main",
+  "always() && (needs.checks-passed.result == 'success' || needs.checks-passed.result == 'skipped') && (github.event_name == 'workflow_dispatch' || github.ref_name != 'main')":
+    (event, ref) => event === "workflow_dispatch" || ref !== "main",
   "github.event_name == 'workflow_dispatch'": (event) => event === "workflow_dispatch",
   "github.event_name == 'workflow_dispatch' && github.ref_name == 'main'": (event, ref) =>
     event === "workflow_dispatch" && ref === "main",
@@ -44,7 +48,10 @@ function starts(text, event, ref) {
       return false;
     }
   }
-  const conditionMatch = text.slice(jobsAt).match(/\n {4}if: \$\{\{([^}]+)\}\}/);
+  const jobs = text.slice(jobsAt);
+  const deployAt = jobs.search(/\n {2}deploy:\n/);
+  const deployScope = deployAt < 0 ? jobs : jobs.slice(deployAt);
+  const conditionMatch = deployScope.match(/\n {4}if: \$\{\{([^}]+)\}\}/);
   if (!conditionMatch) {
     return true;
   }
@@ -64,9 +71,81 @@ function usesPublishGate(text) {
   );
 }
 
-test("a valid production publish is allowed", () => {
+function jobBlock(text, name) {
+  const marker = `\n  ${name}:\n`;
+  const start = text.indexOf(marker);
+  if (start < 0) {
+    throw new Error(`deploy workflow has no ${name} job`);
+  }
+  const rest = text.slice(start + 1);
+  const next = rest.slice(1).search(/\n {2}[a-z0-9]/);
+  return next < 0 ? rest : rest.slice(0, next + 1);
+}
+
+function conditionRule(block) {
+  const conditionMatch = block.match(/\n {4}if: \$\{\{([^}]+)\}\}/);
+  if (!conditionMatch) {
+    return null;
+  }
+  const condition = conditionMatch[1].replace(/\s+/g, " ").trim().replaceAll('"', "'");
+  return CONDITIONS[condition] ?? null;
+}
+
+// A valid explicit publish pins the waiting gate and runs it only for
+// workflow_dispatch on main. The dev deploy job does not set the wait.
+function explicitPublishAllowed(text) {
+  const gate = jobBlock(text, "checks-passed");
+  const deploy = jobBlock(text, "deploy");
+  const rule = conditionRule(gate);
+  if (!rule) {
+    return false;
+  }
+  return (
+    rule("workflow_dispatch", "main") === true &&
+    rule("push", "main") === false &&
+    rule("push", "dev") === false &&
+    gate.includes("timeout-minutes: 35") &&
+    gate.includes(`ref: ${PUBLISH_GATE_SHA}`) &&
+    gate.includes('ATLAS_PUBLISH_WAIT_SECONDS: "1800"') &&
+    gate.includes("python3 .atlas-publish-gate/scripts/require_publish_checks.py") &&
+    gate.includes("steps.decide.outputs.decision != 'publish'") &&
+    deploy.includes(`deploy-worker.yml@${PUBLISH_GATE_SHA}`) &&
+    deploy.includes("caller_event: ${{ github.event_name }}") &&
+    !deploy.includes("ATLAS_PUBLISH_WAIT_SECONDS") &&
+    !text.includes("c129326d68fcec0481eb475c4b101d6a3ffe7eb7")
+  );
+}
+
+test("a valid explicit publish is allowed", () => {
   assert.equal(starts(source, "workflow_dispatch", "main"), true);
   assert.equal(usesPublishGate(source), true);
+  assert.equal(explicitPublishAllowed(source), true);
+});
+
+test("an invalid explicit publish is refused", () => {
+  const wrongPin = source.replaceAll(
+    PUBLISH_GATE_SHA,
+    "c129326d68fcec0481eb475c4b101d6a3ffe7eb7",
+  );
+  const wrongWait = source.replace(
+    'ATLAS_PUBLISH_WAIT_SECONDS: "1800"',
+    'ATLAS_PUBLISH_WAIT_SECONDS: "10"',
+  );
+  const shortTimeout = source.replace("timeout-minutes: 35", "timeout-minutes: 10");
+  const allowsSkip = source.replace(
+    "steps.decide.outputs.decision != 'publish'",
+    "steps.decide.outputs.decision == 'refuse'",
+  );
+  const waitOnPush = source.replace(
+    "github.event_name == 'workflow_dispatch' && github.ref_name == 'main'",
+    "github.event_name == 'workflow_dispatch' || github.ref_name != 'main'",
+  );
+  assert.equal(explicitPublishAllowed(wrongPin), false);
+  assert.equal(explicitPublishAllowed(wrongWait), false);
+  assert.equal(explicitPublishAllowed(shortTimeout), false);
+  assert.equal(explicitPublishAllowed(allowsSkip), false);
+  assert.equal(explicitPublishAllowed(waitOnPush), false);
+  assert.equal(starts(source, "push", "main"), false);
 });
 
 test("a push to main is refused", () => {
