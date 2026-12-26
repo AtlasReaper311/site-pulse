@@ -1,4 +1,5 @@
-import { handleMeta } from "./_meta.js";
+import { corsHeaders } from "./kit/cors.js";
+import { handleMeta } from "./kit/meta.js";
 
 const GRAPHQL_ENDPOINT = "https://api.cloudflare.com/client/v4/graphql";
 const CACHE_KEY = "site-pulse:summary";
@@ -24,7 +25,7 @@ export default {
     if (meta) return meta;
 
     if (request.method === "GET" && url.pathname.endsWith("/health")) {
-      return json(200, { ok: true, service: "site-pulse" }, corsHeaders(request));
+      return json(200, { ok: true, service: "site-pulse" }, corsHeaders(request, { allowedOrigins: ALLOWED_ORIGINS }));
     }
 
     if (request.method === "GET" && url.pathname.endsWith("/weekly")) {
@@ -156,13 +157,4 @@ function json(status, body, extraHeaders = {}) {
     status,
     headers: { "content-type": "application/json", ...extraHeaders },
   });
-}
-
-function corsHeaders(request) {
-  const origin = request.headers.get("Origin");
-  const headers = { Vary: "Origin" };
-  if (origin && ALLOWED_ORIGINS.includes(origin)) {
-    headers["Access-Control-Allow-Origin"] = origin;
-  }
-  return headers;
 }
