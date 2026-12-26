@@ -31,7 +31,11 @@ jobs:
         run: node --test test/publish-gate.test.js
 
       - name: Check the worker-meta-kit adoption contract
-        run: node --test test/kit-adoption.test.js
+        run: |
+          node --test test/kit-adoption.test.js
+          python3 scripts/verify_vendored.py \
+            --manifest kit/worker-meta-kit-2.0.0.release-manifest.json \
+            --dir src/kit --file meta.js --file cors.js
 
       - name: Install declared dependencies
         run: npm ci
