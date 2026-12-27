@@ -30,6 +30,9 @@ jobs:
       - name: Check the production publish gate
         run: node --test test/publish-gate.test.js
 
+      - name: Check the Dependabot auto-deploy drawer flow
+        run: node --test test/dependabot-auto-deploy.test.js
+
       - name: Check the worker-meta-kit adoption contract
         run: |
           node --test test/kit-adoption.test.js
